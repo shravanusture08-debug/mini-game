@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Stone Paper Scissors</title>
+<meta name="claude:search" content="A Stone Paper Scissors (Rock Paper Scissors) game against the computer or another invited person online. Pick a hand with a button or the S, P or C key and watch the score update. Bold, playful two-colour layout.">
+<style>
+:root{box-sizing:border-box;--bg:#dfe9ff;--ink:#17204d;--card:#fff;--hot:#c42d55;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121937;--ink:#e8edff;--card:#222c59;--hot:#ff7e9d;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#121937;--ink:#e8edff;--card:#222c59;--hot:#ff7e9d;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Trebuchet MS",system-ui,sans-serif;text-align:center}
+main{max-width:30rem;margin:auto;padding:1.5rem 1rem}
+h1{font-size:2rem;margin:.5rem 0}
+.score{display:flex;justify-content:center;gap:2rem}
+.score b{display:block;font-size:2.5rem}
+.arena{display:flex;justify-content:space-around;font-size:5rem;margin:1.5rem 0 .5rem}
+.arena small{display:block;font-size:1rem}
+#msg{font-size:1.4rem;font-weight:bold;color:var(--hot);min-height:4rem}
+.picks{display:grid;grid-template-columns:repeat(3,1fr);gap:.6rem}
+button{font:inherit;color:var(--ink);background:var(--card);border:3px solid var(--ink);border-radius:1rem;padding:.8rem .2rem;cursor:pointer}
+button span{display:block;font-size:2.5rem}
+button:active{transform:translateY(3px)}
+button:focus-visible{outline:4px solid var(--hot)}
+.mode button,#list button{padding:.4rem .8rem;margin:.2rem}
+[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+input{font:inherit;width:10rem;padding:.4rem;border-radius:.5rem;border:2px solid var(--ink);background:var(--card);color:var(--ink)}
+#save{padding:.4rem .8rem}
+#friends div{margin:.4rem}
+#friends button,#invite button,#add{padding:.4rem .8rem;margin:0 .2rem}
+#reset{margin-top:1.5rem;padding:.4rem 1rem}
+</style>
+</head>
+<body>
+<main>
+<h1>Stone Paper Scissors</h1>
+<div id="profile">
+<label for="nick">Player name</label> <input id="nick" maxlength="16" autocomplete="off"> <button id="save">Save profile</button>
+<p id="record" aria-live="polite"></p>
+<p id="saved" role="status">Loading your profile…</p>
+</div>
+<div id="invite" role="status"></div>
+<div class="mode"><button id="mc" aria-pressed="true">Play computer</button><button id="mo" aria-pressed="false">Play online</button></div>
+<div id="lobby" hidden><p id="status">Connecting…</p><p>Your name here: <b id="myname">…</b></p><div id="list"></div></div>
+<div><h2>Friends</h2><input id="fname" maxlength="16" aria-label="Friend’s player name" placeholder="Friend’s name"> <button id="add">Add friend</button><div id="friends"></div></div>
+<div class="score"><div>You<b id="y">0</b></div><div>Draws<b id="d">0</b></div><div><span class="on">Computer</span><b id="c">0</b></div></div>
+<div class="arena"><div><div id="me">❔</div><small>Your hand</small></div><div><div id="cpu">❔</div><small><span class="on">Computer</span>’s hand</small></div></div>
+<div id="msg" aria-live="polite">Pick your hand to start.</div>
+<div class="picks">
+<button data-i="0"><span>✊</span>Stone (S)</button>
+<button data-i="1"><span>✋</span>Paper (P)</button>
+<button data-i="2"><span>✌️</span>Scissors (C)</button>
+</div>
+<button id="reset">Reset score</button>
+</main>
+<script>
+const $=id=>document.getElementById(id),H=["✊","✋","✌️"],N=["Stone","Paper","Scissors"];
+let s={y:0,d:0,c:0};
+const show=()=>{for(const k in s)$(k).textContent=s[k]};
+function play(i){
+  if(online)return pick(i);
+  judge(i,Math.floor(Math.random()*3),"Computer");
+}
+function judge(i,j,who){
+  const r=(i-j+3)%3;
+  $("me").textContent=H[i];$("cpu").textContent=H[j];
+  if(r===0){s.d++;$("msg").textContent="Draw. Go again."}
+  else if(r===1){s.y++;$("msg").textContent="You win! "+N[i]+" beats "+N[j]+"."}
+  else{s.c++;$("msg").textContent=who+" wins. "+N[j]+" beats "+N[i]+"."}
+  if(me.n){me[r===0?"d":r===1?"w":"l"]++;keep();store()}
+  show();
+}
+document.querySelectorAll("[data-i]").forEach(b=>b.onclick=()=>play(+b.dataset.i));
+document.addEventListener("keydown",e=>{if(e.target.tagName==="INPUT")return;const i="spc".indexOf(e.key.toLowerCase());if(e.key.length===1&&i>=0&&!e.ctrlKey&&!e.metaKey)play(i)});
+let online=false,room=null,vs=null,round=1,mine=null;
+let me={n:"",w:0,l:0,d:0};
+try{const v=JSON.parse(localStorage.getItem("sps"));if(v&&typeof v.n==="string")me=v}catch(e){}
+const code=p=>"Player "+p.slice(-4).toUpperCase();
+const tag=p=>{const q=room&&room.peers().find(x=>x.peer===p),n=q&&q.presence.n;return typeof n==="string"&&n?n.slice(0,16)+" ("+p.slice(-4).toUpperCase()+")":code(p)};
+let ref=null,queue=Promise.resolve();
+const note=t=>$("saved").textContent=t;
+function store(){
+  if(!ref){note("Saved on this device only, if the browser allows it.");return}
+  const copy=JSON.parse(JSON.stringify(me));
+  note("Saving…");
+  queue=queue.then(()=>ref.set(copy)).then(()=>note("Profile saved."),()=>note("Couldn’t save online. Check your connection and save again."));
+}
+function keep(){
+  try{localStorage.setItem("sps",JSON.stringify(me))}catch(e){}
+  $("record").textContent=me.n?me.n+": "+me.w+" wins, "+me.l+" losses, "+me.d+" draws":"Create a name to track your record.";
+}
+$("nick").value=me.n;keep();
+(async()=>{
+  $("save").disabled=$("add").disabled=true;
+  const slow=setTimeout(()=>{$("save").disabled=$("add").disabled=false;note("Online profile is slow to load. Saving on this device for now.")},10000);
+  try{
+    const db=window.claude&&await window.claude.use("db"),user=db&&await window.claude.use("user"),id=user&&await user.id();
+    if(id){
+      const doc=db.doc("data/users/"+id+"/profile"),snap=await doc.get();
+      ref=doc;
+      if(snap.exists){
+        const v=snap.data();
+        me={n:String(v.n||""),w:+v.w||0,l:+v.l||0,d:+v.d||0,f:Array.isArray(v.f)?v.f.map(String):[]};
+        $("nick").value=me.n;keep();friends();send({n:me.n});note("Profile loaded.");
+      }else if(me.n)store();
+      else note("");
+    }else note("Saving on this device only.");
+  }catch(e){note("Couldn’t load your online profile. Saving on this device only.")}
+  clearTimeout(slow);$("save").disabled=$("add").disabled=false;
+})();
+$("save").onclick=()=>{
+  const n=$("nick").value.trim();
+  if(!n){$("record").textContent="Type a name first.";return}
+  if(n!==me.n)me={n,w:0,l:0,d:0,f:me.f};
+  keep();store();send({n});render();
+};
+const send=o=>room&&room.presence(o).catch(()=>{});
+const clear=()=>{$("me").textContent=$("cpu").textContent="❔"};
+function setVs(p){
+  vs=p;round=1;mine=null;s={y:0,d:0,c:0};show();clear();
+  send({vs:p,r:1,m:null,pr:null,pm:null});
+  $("msg").textContent=online?(p?"Pick your hand.":"Choose an opponent above."):"Pick your hand to start.";
+  for(const e of document.querySelectorAll(".on"))e.textContent=online?(p?tag(p):"Opponent"):"Computer";
+  render();
+}
+function setMode(o){
+  online=o;$("lobby").hidden=!o;
+  $("mc").setAttribute("aria-pressed",!o);$("mo").setAttribute("aria-pressed",o);
+  setVs(null);
+}
+$("mc").onclick=()=>setMode(false);
+$("mo").onclick=()=>setMode(true);
+function pick(i){
+  if(!vs){$("msg").textContent="Choose an opponent first.";return}
+  if(mine!==null)return;
+  mine=i;$("me").textContent=H[i];$("cpu").textContent="❔";
+  $("msg").textContent="Waiting for "+tag(vs)+"…";
+  send({r:round,m:i});check();
+}
+function check(){
+  if(!online||!vs)return;
+  const o=room&&room.peers().find(p=>p.peer===vs);
+  if(!o){setVs(null);$("msg").textContent="Your opponent left.";return}
+  const q=o.presence;
+  if(q.vs!==myId)return;
+  if(mine===null){if(Number.isInteger(q.r)&&q.r>round){round=q.r;send({r:round})}return}
+  const j=q.r===round?q.m:q.pr===round?q.pm:null;
+  if(j!==0&&j!==1&&j!==2)return;
+  const i=mine;mine=null;
+  send({pr:round,pm:i,r:++round,m:null});
+  judge(i,j,tag(vs));
+}
+let myId=null;
+const nameOf=p=>typeof p.presence.n==="string"?p.presence.n.slice(0,16).toLowerCase():"";
+function friends(){
+  const here=room?room.peers().filter(p=>!(p.isMe&&p.sameTab)&&p.kind==="viewer"):[];
+  $("friends").replaceChildren(...(me.f||[]).map(n=>{
+    const row=document.createElement("div"),p=here.find(x=>nameOf(x)===n.toLowerCase());
+    const call=document.createElement("button"),del=document.createElement("button");
+    call.textContent="Call to play";call.disabled=!p;
+    call.onclick=()=>{setMode(true);setVs(p.peer);$("msg").textContent="Calling "+n+"… pick your hand once they accept."};
+    del.textContent="Remove";
+    del.onclick=()=>{me.f=me.f.filter(x=>x!==n);keep();store();friends()};
+    row.append(n+(p?" (online) ":" (offline) "),call,del);
+    return row;
+  }));
+}
+$("add").onclick=()=>{
+  const n=$("fname").value.trim();
+  if(!n)return;
+  me.f=me.f||[];
+  if(!me.f.some(x=>x.toLowerCase()===n.toLowerCase()))me.f.push(n);
+  $("fname").value="";keep();store();friends();
+};
+friends();
+function invites(){
+  const c=room.peers().find(p=>!(p.isMe&&p.sameTab)&&p.presence.vs===myId&&p.peer!==vs);
+  if(!c){$("invite").replaceChildren();return}
+  const b=document.createElement("button");
+  b.textContent="Accept";
+  b.onclick=()=>{setMode(true);setVs(c.peer)};
+  $("invite").replaceChildren(tag(c.peer)+" is calling you to play. ",b);
+}
+function render(){
+  if(!room)return;
+  const all=room.peers(),self=all.find(p=>p.isMe&&p.sameTab);
+  if(self){myId=self.peer;$("myname").textContent=tag(myId)}
+  const others=all.filter(p=>!(p.isMe&&p.sameTab)&&p.kind==="viewer");
+  $("status").textContent=others.length?"Both players must tap each other to start.":"No one else is here. A friend appears only if you have shared this game with them and they have it open.";
+  $("list").replaceChildren(...others.map(p=>{
+    const b=document.createElement("button");
+    b.textContent=tag(p.peer)+(p.presence.vs===myId?" (wants to play)":"");
+    b.setAttribute("aria-pressed",p.peer===vs);
+    b.onclick=()=>setVs(p.peer);
+    return b;
+  }));
+  friends();invites();
+}
+const none=()=>{room=null;$("status").textContent="Online play isn’t available in this view. You can still play the computer.";$("list").replaceChildren()};
+(async()=>{
+  const x=window.claude?await window.claude.use("room"):null;
+  if(!x)return none();
+  room=x;send({n:me.n});room.onPeers(()=>{render();check()},none);
+})();
+$("reset").onclick=()=>{s={y:0,d:0,c:0};show();$("me").textContent=$("cpu").textContent="❔";$("msg").textContent=online?"Pick your hand.":"Pick your hand to start."};
+</script>
+</body>
+</html>
